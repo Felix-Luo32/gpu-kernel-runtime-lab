@@ -1,0 +1,6 @@
+#include <cuda_runtime.h>
+#include <cooperative_groups.h>
+#include <cstdio>
+namespace cg=cooperative_groups;
+__global__ void dsmem_exchange(int* out){ extern __shared__ int smem[]; auto cluster=cg::this_cluster(); int rank=cluster.block_rank(); if(threadIdx.x==0) smem[0]=100+rank; cluster.sync(); int remote=(rank+1)%cluster.num_blocks(); int* remote_ptr=cluster.map_shared_rank(smem,remote); if(threadIdx.x==0) out[rank]=remote_ptr[0]; cluster.sync(); }
+int main(){ int *d=nullptr; cudaMalloc(&d,2*sizeof(int)); cudaLaunchConfig_t cfg{}; cfg.gridDim=2; cfg.blockDim=32; cfg.dynamicSmemBytes=sizeof(int); cudaLaunchAttribute attr{}; attr.id=cudaLaunchAttributeClusterDimension; attr.val.clusterDim={2,1,1}; cfg.attrs=&attr; cfg.numAttrs=1; cudaError_t e=cudaLaunchKernelEx(&cfg,dsmem_exchange,d); if(e!=cudaSuccess){printf("launch_error=%s\n",cudaGetErrorString(e));return 2;} e=cudaDeviceSynchronize(); if(e!=cudaSuccess){printf("sync_error=%s\n",cudaGetErrorString(e));return 3;} int h[2]; cudaMemcpy(h,d,2*sizeof(int),cudaMemcpyDeviceToHost); printf("out0=%d out1=%d expected=101,100\n",h[0],h[1]); bool ok=h[0]==101&&h[1]==100; printf("correct=%s\n",ok?"true":"false"); cudaFree(d); return ok?0:4; }
